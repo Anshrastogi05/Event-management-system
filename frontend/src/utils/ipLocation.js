@@ -1,4 +1,5 @@
 import { API_BASE_URL } from '../config/network.js';
+import { requestJson } from './api.js';
 
 const GEOLOCATION_OPTIONS = {
   enableHighAccuracy: true,
@@ -51,23 +52,10 @@ async function fetchReverseGeocodedLocation(lat, lng) {
     lat,
   )}&lng=${encodeURIComponent(lng)}`;
 
-  const response = await fetch(backendEndpoint, {
+  const data = await requestJson(backendEndpoint, {
     credentials: "same-origin",
-    headers: {
-      Accept: "application/json",
-    },
+    headers: { Accept: "application/json" },
   });
-
-  if (!response.ok) {
-    const errorPayload = await response
-      .json()
-      .catch(() => ({ message: "Unable to resolve your current location." }));
-    throw new Error(
-      errorPayload.message || "Unable to resolve your current location.",
-    );
-  }
-
-  const data = await response.json();
   return normalizeLocationPayload({
     ...data,
     lat,
@@ -80,24 +68,13 @@ async function fetchBackendIpLocation() {
   const backendEndpoint = `${API_BASE_URL}/api/location/current`;
 
   try {
-    const response = await fetch(backendEndpoint, {
+    const data = await requestJson(backendEndpoint, {
       credentials: "same-origin",
-      headers: {
-        Accept: "application/json",
-      },
+      headers: { Accept: "application/json" },
     });
-
-    if (!response.ok) {
-      const errorPayload = await response
-        .json()
-        .catch(() => ({ message: "Unable to detect your current city." }));
-      throw new Error(errorPayload.message || "Unable to detect your current city.");
-    }
-
-    const data = await response.json();
     return normalizeLocationPayload(data);
-  } catch {
-    throw new Error("Unable to detect your current city.");
+  } catch (error) {
+    throw new Error(error?.message || "Unable to detect your current city.");
   }
 }
 

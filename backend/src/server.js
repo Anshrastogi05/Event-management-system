@@ -21,19 +21,15 @@ import statsRoutes from "./routes/statsRoutes.js";
 import ticketRoutes from "./routes/ticketRoutes.js";
 import { startTicketHoldCleanupLoop } from "./services/ticketing.js";
 import { startEventReminderLoop } from "./services/eventReminders.js";
-import "./workers/emailWorker.js";
-import "./workers/reminderWorker.js";
-import "./workers/smsWorker.js";
-import "./workers/refundWorker.js";
 import dns from "node:dns";
 
 dns.setDefaultResultOrder("ipv4first");
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const app = express();
+export const app = express();
 app.set("trust proxy", 1);
-const server = http.createServer(app);
+export const server = http.createServer(app);
 function normalizeClientIp(value = "") {
   const trimmedValue = String(value || "").trim();
   if (!trimmedValue) return "";
@@ -270,6 +266,14 @@ async function start() {
   initSocket(server);
   startTicketHoldCleanupLoop();
   startEventReminderLoop();
+  // Background workers are only loaded by the real server process. Keeping
+  // them out of app imports makes endpoint tests deterministic and isolated.
+  await Promise.all([
+    import("./workers/emailWorker.js"),
+    import("./workers/reminderWorker.js"),
+    import("./workers/smsWorker.js"),
+    import("./workers/refundWorker.js"),
+  ]);
 
   async function tryListen(port) {
     try {
@@ -306,7 +310,12 @@ async function start() {
   console.log(`Server running on http://localhost:${env.port}`);
 }
 
-start().catch((error) => {
-  console.error("Failed to start server:", error);
-  process.exit(1);
-});
+const isDirectExecution =
+  process.argv[1] && path.resolve(process.argv[1]) === __filename;
+
+if (isDirectExecution) {
+  start().catch((error) => {
+    console.error("Failed to start server:", error);
+    process.exit(1);
+  });
+}
