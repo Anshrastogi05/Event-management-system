@@ -5,6 +5,7 @@ import {
   googleAuthCallback,
   startGoogleAuth,
   me,
+  updateMe,
   resetPassword,
   resendOtp,
   signup,
@@ -12,6 +13,7 @@ import {
   verifyResetPasswordToken,
 } from '../controllers/authController.js';
 import { authenticate } from '../middleware/auth.js';
+import { upload } from '../utils/upload.js';
 import {
   validateForgotPassword,
   validateLogin,
@@ -33,5 +35,6 @@ router.post('/forgot-password', validateForgotPassword, forgotPassword);
 router.get('/reset-password/verify/:token', validateResetPasswordToken, verifyResetPasswordToken);
 router.post('/reset-password', validateResetPassword, resetPassword);
 router.get('/me', authenticate, me);
+router.put('/me', authenticate, upload.single('avatar'), updateMe);
 
 export default router;

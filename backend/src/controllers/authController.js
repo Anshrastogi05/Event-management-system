@@ -3,6 +3,7 @@ import { env } from "../config/env.js";
 import User from "../models/User.js";
 import { hasBrevoConfiguration, sendEmail } from "../utils/email.js";
 import { generateJwtToken } from "../utils/generateToken.js";
+import { storeUploadedImage } from "../utils/upload.js";
 
 const passwordResetWindowMs = env.passwordResetTokenTtlMinutes * 60 * 1000;
 const authOtpWindowMs = env.authOtpExpiresInMinutes * 60 * 1000;
@@ -50,6 +51,9 @@ function buildAuthPayload(user) {
     role: user.role,
     isEmailVerified: user.isEmailVerified,
     walletBalance: user.walletBalance || 0,
+    phone: user.phone || "",
+    location: user.location || "",
+    avatarUrl: user.avatarUrl || "",
   };
 }
 
@@ -716,10 +720,71 @@ export const me = async (req, res) => {
         name: user.name,
         email: user.email,
         role: user.role,
+        phone: user.phone || "",
+        location: user.location || "",
         points: user.points,
         walletBalance: user.walletBalance || 0,
         isEmailVerified: user.isEmailVerified,
         avatarUrl: user.avatarUrl,
+        createdAt: user.createdAt,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+export const updateMe = async (req, res) => {
+  try {
+    const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+    const phone = typeof req.body?.phone === "string" ? req.body.phone.trim() : "";
+    const location =
+      typeof req.body?.location === "string" ? req.body.location.trim() : "";
+
+    if (name.length < 2 || name.length > 80) {
+      return res.status(400).json({
+        message: "Name must be between 2 and 80 characters.",
+      });
+    }
+    if (phone.length > 30) {
+      return res.status(400).json({
+        message: "Phone number must be 30 characters or fewer.",
+      });
+    }
+    if (location.length > 120) {
+      return res.status(400).json({
+        message: "Location must be 120 characters or fewer.",
+      });
+    }
+
+    const user = await User.findById(req.user.id);
+    if (!user) return res.status(404).json({ message: "Not found" });
+
+    user.name = name;
+    user.phone = phone;
+    user.location = location;
+
+    if (req.file) {
+      const avatar = await storeUploadedImage(req.file, {
+        folder: "profiles",
+      });
+      user.avatarUrl = avatar.url;
+    }
+
+    await user.save();
+
+    return res.json({
+      user: {
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        phone: user.phone || "",
+        location: user.location || "",
+        points: user.points,
+        walletBalance: user.walletBalance || 0,
+        isEmailVerified: user.isEmailVerified,
+        avatarUrl: user.avatarUrl || "",
         createdAt: user.createdAt,
       },
     });
