@@ -1,6 +1,6 @@
 import dotenv from "dotenv";
 
-dotenv.config();
+dotenv.config({ override: true });
 
 function normalizeUrl(value = "") {
   return value.trim().replace(/\/+$/, "");
@@ -88,6 +88,15 @@ export const env = {
   authOtpResendCooldownSeconds: Number(
     process.env.AUTH_OTP_RESEND_COOLDOWN_SECONDS || 60,
   ),
+  // Signup OTP can remain bypassed temporarily. Login 2FA is enabled by default.
+  authOtpEnabled: process.env.AUTH_OTP_ENABLED === "true",
+  authLoginOtpEnabled: process.env.AUTH_LOGIN_OTP_ENABLED !== "false",
+
+  googleClientId: process.env.GOOGLE_CLIENT_ID || "",
+  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
+  googleRedirectUri:
+    process.env.GOOGLE_REDIRECT_URI ||
+    `${process.env.API_URL || `http://localhost:${process.env.PORT || 5050}`}/api/auth/google/callback`,
 
   clientUrl: primaryClientUrl,
   clientUrls: allowedClientUrls,
@@ -96,10 +105,7 @@ export const env = {
     process.env.PASSWORD_RESET_TOKEN_TTL_MINUTES || 30,
   ),
 
-  smtpHost: process.env.SMTP_HOST,
-  smtpPort: Number(process.env.SMTP_PORT || 587),
-  smtpUser: process.env.SMTP_USER,
-  smtpPass: process.env.SMTP_PASS,
+  brevoApiKey: process.env.BREVO_API_KEY || "",
   emailFrom: process.env.EMAIL_FROM,
 
   razorpayKeyId: process.env.RAZORPAY_KEY_ID,

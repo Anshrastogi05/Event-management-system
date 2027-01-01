@@ -23,10 +23,11 @@ services:
       dockerfile: Dockerfile
     container_name: eventmanager-backend
     restart: unless-stopped
+    env_file:
+      - ./backend/.env
     environment:
       NODE_ENV: production
       PORT: 5050
-      MONGO_URI: mongodb://mongo:27017/event_mgmt
       JWT_SECRET: change-me-in-production
       CLIENT_URL: http://localhost:5173
       CLIENT_URLS: http://localhost:5173

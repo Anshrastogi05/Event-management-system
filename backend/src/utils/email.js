@@ -1,47 +1,160 @@
-import nodemailer from 'nodemailer';
-import { env } from '../config/env.js';
+import axios from "axios";
+import { env } from "../config/env.js";
 
-const emailDeliveryTimeoutMs = Number(process.env.EMAIL_DELIVERY_TIMEOUT_MS || 4000);
+function getMissingEmailEnvVars() {
+  const missing = [];
 
-const transporter = env.smtpHost
-  ? nodemailer.createTransport({
-      host: env.smtpHost,
-      port: env.smtpPort,
-      secure: env.smtpPort === 465,
-      auth:
-        env.smtpUser && env.smtpPass
-          ? { user: env.smtpUser, pass: env.smtpPass }
-          : undefined,
-      connectionTimeout: 3000,
-      greetingTimeout: 3000,
-      socketTimeout: 3000,
-    })
-  : null;
+  if (!String(env.brevoApiKey || process.env.BREVO_API_KEY || "").trim()) {
+    missing.push("BREVO_API_KEY");
+  }
+
+  if (!String(env.emailFrom || process.env.EMAIL_FROM || "").trim()) {
+    missing.push("EMAIL_FROM");
+  }
+
+  return missing;
+}
+
+export function hasBrevoConfiguration() {
+  return getMissingEmailEnvVars().length === 0;
+}
+
+function assertBrevoConfiguration() {
+  const missing = getMissingEmailEnvVars();
+  if (missing.length) {
+    throw new Error(
+      `Missing required Brevo environment variable${missing.length > 1 ? "s" : ""}: ${missing.join(", ")}`,
+    );
+  }
+}
+
+function parseSenderFromEmailFrom(value = "") {
+  const trimmedValue = String(value || "").trim();
+  if (!trimmedValue) {
+    throw new Error("Missing required Brevo environment variable: EMAIL_FROM");
+  }
+
+  const angleMatch = trimmedValue.match(/^(.*)<([^<>]+)>$/);
+  if (angleMatch) {
+    const name = String(angleMatch[1] || "")
+      .trim()
+      .replace(/^"|"$/g, "");
+    const email = String(angleMatch[2] || "").trim();
+
+    if (!email) {
+      throw new Error("EMAIL_FROM must contain a valid sender email address");
+    }
+
+    return name ? { email, name } : { email };
+  }
+
+  return { email: trimmedValue };
+}
+
+function normalizeRecipient(to) {
+  if (typeof to === "string") {
+    const email = String(to || "").trim();
+    if (!email) {
+      throw new Error("Recipient email is required");
+    }
+
+    return { email };
+  }
+
+  if (to && typeof to === "object") {
+    const email = String(to.email || "").trim();
+    if (!email) {
+      throw new Error("Recipient email is required");
+    }
+
+    const name = String(to.name || "").trim();
+    return name ? { email, name } : { email };
+  }
+
+  throw new Error("Recipient email is required");
+}
+
+function getBrevoErrorDetails(error) {
+  return {
+    statusCode: error?.response?.status || error?.statusCode,
+    message: error?.message,
+    body: error?.response?.data || error?.body,
+    code: error?.code,
+    requestId: error?.response?.headers?.["x-request-id"],
+  };
+}
+
+function logBrevoError(context, error) {
+  console.error(context, getBrevoErrorDetails(error));
+
+  if (error?.stack) {
+    console.error(error.stack);
+  }
+}
+
+function createSendEmailError(error) {
+  const statusCode = error?.response?.status || error?.statusCode;
+  const message = statusCode
+    ? `Brevo email request failed with status ${statusCode}`
+    : error?.message || "Brevo email request failed";
+
+  const wrappedError = new Error(message);
+  wrappedError.name = "BrevoEmailError";
+  wrappedError.statusCode = statusCode;
+  wrappedError.code = error?.code;
+  wrappedError.body = error?.response?.data || error?.body;
+  wrappedError.requestId = error?.response?.headers?.["x-request-id"];
+  wrappedError.cause = error;
+
+  return wrappedError;
+}
 
 export async function sendEmail({ to, subject, html, text }) {
-  const from = env.emailFrom;
-  const mail = { from, to, subject, html, text };
-
-  if (!from) {
-    throw new Error('EMAIL_FROM is not configured');
+  const trimmedSubject = String(subject || "").trim();
+  if (!trimmedSubject) {
+    throw new Error("Email subject is required");
   }
 
-  if (!transporter) {
-    throw new Error('SMTP is not configured');
+  const sender = parseSenderFromEmailFrom(
+    env.emailFrom || process.env.EMAIL_FROM,
+  );
+  const recipient = normalizeRecipient(to);
+  assertBrevoConfiguration();
+  const payload = {
+    sender,
+    subject: trimmedSubject,
+    to: [recipient],
+  };
+
+  if (html) {
+    payload.htmlContent = html;
   }
 
-  return Promise.race([
-    transporter.sendMail(mail),
-    new Promise((_, reject) =>
-      setTimeout(
-        () =>
-          reject(
-            new Error(
-              `Email delivery timed out after ${emailDeliveryTimeoutMs}ms`,
-            ),
-          ),
-        emailDeliveryTimeoutMs,
-      ),
-    ),
-  ]);
+  if (text) {
+    payload.textContent = text;
+  }
+
+  try {
+    const response = await axios.post(
+      "https://api.brevo.com/v3/smtp/email",
+      payload,
+      {
+        headers: {
+          accept: "application/json",
+          "api-key": String(env.brevoApiKey || process.env.BREVO_API_KEY || "").trim(),
+          "content-type": "application/json",
+        },
+        timeout: 15000,
+      },
+    );
+
+    console.log("========== BREVO SUCCESS ==========");
+    console.log(response.data);
+    console.log("==================================");
+
+    return response;
+  } catch (error) {
+    logBrevoError(`Failed to send email to ${recipient.email}:`, error);
+    throw createSendEmailError(error);
+  }
 }

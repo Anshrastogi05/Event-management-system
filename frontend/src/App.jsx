@@ -24,6 +24,7 @@ import Signup from "./pages/Signup.jsx";
 import TicketShowDetails from "./pages/TicketShowDetails.jsx";
 import Profile from "./pages/Profile.jsx";
 import VerifyOtp from "./pages/VerifyOtp.jsx";
+import OAuthCallback from "./pages/OAuthCallback.jsx";
 import AdminDashboard from "./pages/dashboard/AdminDashboard.jsx";
 import CustomerDashboard from "./pages/dashboard/CustomerDashboard.jsx";
 import OrganizerDashboard from "./pages/dashboard/OrganizerDashboard.jsx";
@@ -138,7 +139,15 @@ function Navbar() {
           {user ? (
             <div className="relative group">
               <button className="flex h-10 w-10 items-center justify-center rounded-full bg-green-400 font-bold text-white hover:bg-green-500">
-                {user?.name?.[0]?.toUpperCase() || "U"}
+                {user?.avatarUrl ? (
+                  <img
+                    src={user.avatarUrl}
+                    alt=""
+                    className="h-full w-full rounded-full object-cover"
+                  />
+                ) : (
+                  user?.name?.[0]?.toUpperCase() || "U"
+                )}
               </button>
               <div className="invisible absolute right-0 z-20 mt-2 w-48 rounded-lg bg-white opacity-0 shadow-lg transition-all duration-200 group-hover:visible group-hover:opacity-100 dark:bg-slate-800">
                 <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-700">
@@ -240,6 +249,7 @@ export default function App() {
               <Route path="/login" element={<Login />} />
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/reset-password" element={<ResetPassword />} />
+              <Route path="/oauth/callback" element={<OAuthCallback />} />
               <Route path="/verify-otp" element={<VerifyOtp />} />
               <Route path="/signup" element={<Signup />} />
               <Route

@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from "crypto";
 import { env } from "../config/env.js";
 import User from "../models/User.js";
-import { sendEmail } from "../utils/email.js";
+import { hasBrevoConfiguration, sendEmail } from "../utils/email.js";
 import { generateJwtToken } from "../utils/generateToken.js";
+import { storeUploadedImage } from "../utils/upload.js";
 
 const passwordResetWindowMs = env.passwordResetTokenTtlMinutes * 60 * 1000;
 const authOtpWindowMs = env.authOtpExpiresInMinutes * 60 * 1000;
@@ -50,6 +51,17 @@ function buildAuthPayload(user) {
     role: user.role,
     isEmailVerified: user.isEmailVerified,
     walletBalance: user.walletBalance || 0,
+    phone: user.phone || "",
+    location: user.location || "",
+    avatarUrl: user.avatarUrl || "",
+  };
+}
+
+function issueSession(user, message) {
+  return {
+    token: generateJwtToken({ id: user._id, role: user.role, name: user.name }),
+    user: buildAuthPayload(user),
+    message,
   };
 }
 
@@ -233,16 +245,14 @@ async function sendWelcomeEmail(user) {
   try {
     await sendEmail({ to: user.email, ...buildWelcomeEmail(user) });
   } catch (error) {
-    console.error(
-      `Failed to send welcome email to ${user.email}: ${error.message}`,
-    );
+    console.error(`Failed to send welcome email to ${user.email}:`, error);
   }
 }
 
 async function issueOtpChallenge(user, purpose) {
   const { rawCode, hashedCode, expiresAt } = createOtpCode();
   const sentAt = new Date();
-  const hasMailTransport = Boolean(env.smtpHost && env.emailFrom);
+  const hasMailTransport = hasBrevoConfiguration();
 
   user.authOtpCodeHash = hashedCode;
   user.authOtpExpiresAt = expiresAt;
@@ -260,9 +270,7 @@ async function issueOtpChallenge(user, purpose) {
     });
   } catch (error) {
     emailDeliveryFailed = true;
-    console.error(
-      `Failed to send ${purpose} OTP email to ${user.email}: ${error.message}`,
-    );
+    console.error(`Failed to send ${purpose} OTP email to ${user.email}:`, error);
   }
 
   const response = buildOtpChallengeResponse(
@@ -270,7 +278,9 @@ async function issueOtpChallenge(user, purpose) {
     purpose,
     emailDeliveryFailed,
   );
-  if (!hasMailTransport) {
+  // Never expose an OTP in a production response. Local development may use
+  // the response value when Brevo is intentionally not configured.
+  if (!hasMailTransport && env.nodeEnv !== "production") {
     response.otpCode = rawCode;
   }
 
@@ -302,8 +312,13 @@ export const signup = async (req, res) => {
       email,
       password,
       role,
-      isEmailVerified: false,
+      isEmailVerified: !env.authOtpEnabled,
     });
+
+    if (!env.authOtpEnabled) {
+      void sendWelcomeEmail(user);
+      return res.status(201).json(issueSession(user, "Account created successfully."));
+    }
 
     const otpPayload = await issueOtpChallenge(user, "signup");
 
@@ -334,6 +349,15 @@ export const login = async (req, res) => {
     const valid = await user.comparePassword(password);
     if (!valid) return res.status(400).json({ message: "Invalid credentials" });
 
+    if (!env.authLoginOtpEnabled) {
+      if (!user.isEmailVerified) {
+        user.isEmailVerified = true;
+        clearAuthOtp(user);
+        await user.save({ validateBeforeSave: false });
+      }
+      return res.json(issueSession(user, "Login successful."));
+    }
+
     const purpose = user.isEmailVerified ? "login" : "signup";
     const otpPayload = await issueOtpChallenge(user, purpose);
 
@@ -348,6 +372,102 @@ export const login = async (req, res) => {
     });
   } catch (err) {
     return res.status(500).json({ message: err.message });
+  }
+};
+
+export const startGoogleAuth = async (req, res) => {
+  if (!env.googleClientId || !env.googleClientSecret) {
+    return res.status(503).json({ message: "Google sign-in is not configured." });
+  }
+
+  const params = new URLSearchParams({
+    client_id: env.googleClientId,
+    redirect_uri: env.googleRedirectUri,
+    response_type: "code",
+    scope: "openid email profile",
+    access_type: "offline",
+    prompt: "select_account",
+  });
+  const requestedRole = ["customer", "organizer"].includes(req.query?.role)
+    ? req.query.role
+    : "customer";
+  const state = `${requestedRole}:${randomBytes(16).toString("hex")}`;
+  res.cookie("google_oauth_state", state, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: env.nodeEnv === "production",
+    maxAge: 10 * 60 * 1000,
+  });
+  params.set("state", state);
+  return res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
+};
+
+export const googleAuthCallback = async (req, res) => {
+  const failureUrl = `${env.clientUrl}/login?oauthError=`;
+  try {
+    const code = req.query?.code;
+    if (!code) return res.redirect(`${failureUrl}${encodeURIComponent("Google sign-in was cancelled.")}`);
+    const state = req.query?.state;
+    if (!state || state !== req.cookies?.google_oauth_state) {
+      return res.redirect(`${failureUrl}${encodeURIComponent("Google sign-in session expired. Please try again.")}`);
+    }
+    res.clearCookie("google_oauth_state");
+
+    const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: env.googleClientId,
+        client_secret: env.googleClientSecret,
+        redirect_uri: env.googleRedirectUri,
+        grant_type: "authorization_code",
+      }),
+    });
+    const tokenData = await tokenResponse.json();
+    if (!tokenResponse.ok || !tokenData.access_token) throw new Error("Google token exchange failed.");
+
+    const profileResponse = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+    });
+    const profile = await profileResponse.json();
+    if (!profileResponse.ok || !profile.sub || !profile.email || profile.email_verified === false) {
+      throw new Error("Google did not return a verified email address.");
+    }
+
+    const email = profile.email.trim().toLowerCase();
+    const requestedRole = String(state).split(":", 1)[0];
+    const role = ["customer", "organizer"].includes(requestedRole)
+      ? requestedRole
+      : "customer";
+    let user = await User.findOne({ $or: [{ googleId: profile.sub }, { email }] });
+    if (user?.isBlocked) return res.redirect(`${failureUrl}${encodeURIComponent("User is blocked.")}`);
+
+    if (!user) {
+      user = await User.create({
+        name: profile.name || profile.email.split("@")[0],
+        email,
+        // OAuth users do not use this password; keep the existing schema contract.
+        password: randomBytes(32).toString("hex"),
+        googleId: profile.sub,
+        authProvider: "google",
+        role,
+        isEmailVerified: true,
+        avatarUrl: profile.picture,
+      });
+    } else {
+      user.googleId = profile.sub;
+      user.authProvider = "google";
+      user.isEmailVerified = true;
+      if (profile.picture && !user.avatarUrl) user.avatarUrl = profile.picture;
+      await user.save({ validateBeforeSave: false });
+    }
+
+    const session = issueSession(user, "Google sign-in successful.");
+    return res.redirect(`${env.clientUrl}/oauth/callback?token=${encodeURIComponent(session.token)}`);
+  } catch (error) {
+    console.error("Google OAuth error:", error);
+    return res.redirect(`${failureUrl}${encodeURIComponent("Unable to sign in with Google right now.")}`);
   }
 };
 
@@ -491,17 +611,15 @@ export const forgotPassword = async (req, res) => {
         ...buildPasswordResetEmail(user, rawToken),
       });
     } catch (error) {
-      console.error(
-        `Failed to send password reset email to ${user.email}: ${error.message}`,
-      );
+      console.error(`Failed to send password reset email to ${user.email}:`, error);
 
       const resetUrl = buildClientUrl(
         `/reset-password?token=${encodeURIComponent(rawToken)}`,
       );
 
-      // If SMTP is not configured or we're in development, expose the reset URL
+      // If Brevo is not configured or we're in development, expose the reset URL
       // in the response to allow local testing without email delivery.
-      if (!env.smtpHost || env.nodeEnv === "development") {
+      if (!hasBrevoConfiguration() || env.nodeEnv === "development") {
         return res.json({ message: genericMessage, resetUrl });
       }
 
@@ -602,10 +720,71 @@ export const me = async (req, res) => {
         name: user.name,
         email: user.email,
         role: user.role,
+        phone: user.phone || "",
+        location: user.location || "",
         points: user.points,
         walletBalance: user.walletBalance || 0,
         isEmailVerified: user.isEmailVerified,
         avatarUrl: user.avatarUrl,
+        createdAt: user.createdAt,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ message: err.message });
+  }
+};
+
+export const updateMe = async (req, res) => {
+  try {
+    const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+    const phone = typeof req.body?.phone === "string" ? req.body.phone.trim() : "";
+    const location =
+      typeof req.body?.location === "string" ? req.body.location.trim() : "";
+
+    if (name.length < 2 || name.length > 80) {
+      return res.status(400).json({
+        message: "Name must be between 2 and 80 characters.",
+      });
+    }
+    if (phone.length > 30) {
+      return res.status(400).json({
+        message: "Phone number must be 30 characters or fewer.",
+      });
+    }
+    if (location.length > 120) {
+      return res.status(400).json({
+        message: "Location must be 120 characters or fewer.",
+      });
+    }
+
+    const user = await User.findById(req.user.id);
+    if (!user) return res.status(404).json({ message: "Not found" });
+
+    user.name = name;
+    user.phone = phone;
+    user.location = location;
+
+    if (req.file) {
+      const avatar = await storeUploadedImage(req.file, {
+        folder: "profiles",
+      });
+      user.avatarUrl = avatar.url;
+    }
+
+    await user.save();
+
+    return res.json({
+      user: {
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        phone: user.phone || "",
+        location: user.location || "",
+        points: user.points,
+        walletBalance: user.walletBalance || 0,
+        isEmailVerified: user.isEmailVerified,
+        avatarUrl: user.avatarUrl || "",
         createdAt: user.createdAt,
       },
     });
