@@ -65,7 +65,7 @@ flowchart LR
 - Frontend: React 19, Vite, React Router, Tailwind CSS, Axios, Socket.IO Client
 - Backend: Node.js, Express.js, Mongoose, Socket.IO, BullMQ
 - Data: MongoDB, Redis
-- Integrations: Razorpay, Cloudinary, Nodemailer, QR code generation, CSV export
+- Integrations: Razorpay, Cloudinary, Brevo transactional email, QR code generation, CSV export
 
 ## Repository Layout
 
@@ -147,10 +147,7 @@ TICKET_HOLD_MINUTES=8
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GOOGLE_REDIRECT_URI=http://localhost:5050/api/auth/google/callback
-SMTP_HOST=
-SMTP_PORT=587
-SMTP_USER=
-SMTP_PASS=
+BREVO_API_KEY=
 EMAIL_FROM=
 RAZORPAY_KEY_ID=
 RAZORPAY_KEY_SECRET=

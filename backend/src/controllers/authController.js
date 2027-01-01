@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "crypto";
 import { env } from "../config/env.js";
 import User from "../models/User.js";
-import { sendEmail } from "../utils/email.js";
+import { hasBrevoConfiguration, sendEmail } from "../utils/email.js";
 import { generateJwtToken, verifyJwtToken } from "../utils/generateToken.js";
 import { storeUploadedImage } from "../utils/upload.js";
 
@@ -261,7 +261,7 @@ async function sendWelcomeEmail(user) {
 async function issueOtpChallenge(user, purpose) {
   const { rawCode, hashedCode, expiresAt } = createOtpCode();
   const sentAt = new Date();
-  const hasMailTransport = Boolean(env.smtpHost && env.emailFrom);
+  const hasMailTransport = hasBrevoConfiguration();
 
   user.authOtpCodeHash = hashedCode;
   user.authOtpExpiresAt = expiresAt;
@@ -518,9 +518,8 @@ export const forgotPassword = async (req, res) => {
         `/reset-password?token=${encodeURIComponent(rawToken)}`,
       );
 
-      // If SMTP is not configured or we're in development, expose the reset URL
-      // in the response to allow local testing without email delivery.
-      if (!env.smtpHost || env.nodeEnv === "development") {
+      // In development, expose the reset URL to allow local testing.
+      if (env.nodeEnv === "development") {
         return res.json({ message: genericMessage, resetUrl });
       }
 
