@@ -8,9 +8,14 @@ function createHttpError(status, message) {
   return error;
 }
 
+function getBearerToken(req) {
+  const header = String(req.headers.authorization || "").trim();
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match?.[1]?.trim() || null;
+}
+
 async function resolveAuthenticatedUser(req, { optional = false } = {}) {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  const token = getBearerToken(req);
   if (!token) {
     if (optional) return null;
     throw createHttpError(401, 'Unauthorized');
@@ -20,6 +25,7 @@ async function resolveAuthenticatedUser(req, { optional = false } = {}) {
   try {
     decoded = jwt.verify(token, env.jwtSecret);
   } catch (err) {
+    if (optional) return null;
     throw createHttpError(401, 'Invalid token');
   }
 
@@ -27,7 +33,7 @@ async function resolveAuthenticatedUser(req, { optional = false } = {}) {
   if (!userId) throw createHttpError(401, 'Unauthorized');
 
   const user = await User.findById(userId)
-    .select('name email role isBlocked')
+    .select('name email role isBlocked phone location avatarUrl')
     .lean();
 
   if (!user) throw createHttpError(401, 'Unauthorized');
@@ -39,6 +45,9 @@ async function resolveAuthenticatedUser(req, { optional = false } = {}) {
     name: user.name,
     email: user.email,
     role: user.role,
+    phone: user.phone || '',
+    location: user.location || '',
+    avatarUrl: user.avatarUrl || '',
   };
 }
 

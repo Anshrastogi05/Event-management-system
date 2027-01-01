@@ -83,6 +83,12 @@ export const env = {
   jwtSecret: process.env.JWT_SECRET,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || "7d",
 
+  googleClientId: process.env.GOOGLE_CLIENT_ID || "",
+  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
+  googleRedirectUri:
+    process.env.GOOGLE_REDIRECT_URI ||
+    `${process.env.API_URL || `http://localhost:${process.env.PORT || 5050}`}/api/auth/google/callback`,
+
   authOtpExpiresInMinutes: Number(process.env.AUTH_OTP_EXPIRES_IN_MINUTES || 5),
   authOtpMaxAttempts: Number(process.env.AUTH_OTP_MAX_ATTEMPTS || 5),
   authOtpResendCooldownSeconds: Number(

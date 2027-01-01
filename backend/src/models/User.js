@@ -5,7 +5,22 @@ const userSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
-    password: { type: String, required: true, minlength: 6, select: false },
+    password: {
+      type: String,
+      minlength: 6,
+      select: false,
+      required() {
+        return this.authProvider !== 'google';
+      },
+    },
+    phone: { type: String, trim: true, maxlength: 30, default: '' },
+    location: { type: String, trim: true, maxlength: 120, default: '' },
+    googleId: { type: String, unique: true, sparse: true, select: false },
+    authProvider: {
+      type: String,
+      enum: ['password', 'google'],
+      default: 'password',
+    },
     role: { type: String, enum: ['customer', 'organizer', 'admin'], default: 'customer' },
     isBlocked: { type: Boolean, default: false },
     isEmailVerified: { type: Boolean, default: false },

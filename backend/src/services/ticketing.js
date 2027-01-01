@@ -136,6 +136,7 @@ export function mapTicketShowSummary(show, counters) {
     venue: show.venue,
     city: show.city,
     date: show.date,
+    endDate: show.endDate || null,
     durationMinutes: show.durationMinutes,
     currency: show.currency,
     posterUrl: show.posterUrl,

@@ -2,7 +2,8 @@ import { createHash, randomBytes } from "crypto";
 import { env } from "../config/env.js";
 import User from "../models/User.js";
 import { sendEmail } from "../utils/email.js";
-import { generateJwtToken } from "../utils/generateToken.js";
+import { generateJwtToken, verifyJwtToken } from "../utils/generateToken.js";
+import { storeUploadedImage } from "../utils/upload.js";
 
 const passwordResetWindowMs = env.passwordResetTokenTtlMinutes * 60 * 1000;
 const authOtpWindowMs = env.authOtpExpiresInMinutes * 60 * 1000;
@@ -50,7 +51,25 @@ function buildAuthPayload(user) {
     role: user.role,
     isEmailVerified: user.isEmailVerified,
     walletBalance: user.walletBalance || 0,
+    phone: user.phone || "",
+    location: user.location || "",
+    avatarUrl: user.avatarUrl || "",
   };
+}
+
+function requireGoogleConfiguration() {
+  if (!env.googleClientId || !env.googleClientSecret || !env.googleRedirectUri) {
+    const error = new Error("Google OAuth is not configured.");
+    error.status = 503;
+    throw error;
+  }
+}
+
+function buildGoogleState() {
+  return generateJwtToken(
+    { purpose: "google-oauth", nonce: randomBytes(16).toString("hex") },
+    { expiresIn: "10m" },
+  );
 }
 
 function clearAuthOtp(user) {
@@ -592,6 +611,135 @@ export const resetPassword = async (req, res) => {
   }
 };
 
+export const startGoogleAuth = (_req, res) => {
+  try {
+    requireGoogleConfiguration();
+    const params = new URLSearchParams({
+      client_id: env.googleClientId,
+      redirect_uri: env.googleRedirectUri,
+      response_type: "code",
+      scope: "openid email profile",
+      state: buildGoogleState(),
+      access_type: "offline",
+      prompt: "select_account",
+    });
+
+    return res.redirect(
+      `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+    );
+  } catch (err) {
+    return res.status(err.status || 500).json({ message: err.message });
+  }
+};
+
+export const googleAuthCallback = async (req, res) => {
+  try {
+    requireGoogleConfiguration();
+
+    const { code, state, error: oauthError } = req.query;
+    if (oauthError) {
+      return res.redirect(
+        buildClientUrl(`/login?oauthError=${encodeURIComponent(oauthError)}`),
+      );
+    }
+
+    if (!code || !state) {
+      return res.status(400).json({ message: "Google OAuth response is incomplete." });
+    }
+
+    const decodedState = verifyJwtToken(state);
+    if (decodedState.purpose !== "google-oauth") {
+      return res.status(400).json({ message: "Invalid Google OAuth state." });
+    }
+
+    const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code: String(code),
+        client_id: env.googleClientId,
+        client_secret: env.googleClientSecret,
+        redirect_uri: env.googleRedirectUri,
+        grant_type: "authorization_code",
+      }),
+    });
+    const tokenPayload = await tokenResponse.json();
+    if (!tokenResponse.ok || !tokenPayload.access_token) {
+      throw new Error(tokenPayload.error_description || "Google token exchange failed.");
+    }
+
+    const profileResponse = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+      headers: { Authorization: `Bearer ${tokenPayload.access_token}` },
+    });
+    const profile = await profileResponse.json();
+    if (!profileResponse.ok || !profile.sub || !profile.email || profile.email_verified === false) {
+      throw new Error("Google did not return a verified email address.");
+    }
+
+    const email = String(profile.email).trim().toLowerCase();
+    let user = await User.findOne({ $or: [{ googleId: profile.sub }, { email }] });
+
+    if (!user) {
+      user = await User.create({
+        name: profile.name || email.split("@")[0],
+        email,
+        authProvider: "google",
+        googleId: profile.sub,
+        avatarUrl: profile.picture || "",
+        isEmailVerified: true,
+      });
+    } else {
+      user.googleId = profile.sub;
+      user.isEmailVerified = true;
+      if (!user.avatarUrl && profile.picture) user.avatarUrl = profile.picture;
+      await user.save({ validateBeforeSave: false });
+    }
+
+    if (user.isBlocked) {
+      return res.redirect(buildClientUrl("/login?oauthError=account_blocked"));
+    }
+
+    const token = generateJwtToken({ id: user._id, role: user.role, name: user.name });
+    return res.redirect(
+      buildClientUrl(`/oauth/callback?token=${encodeURIComponent(token)}`),
+    );
+  } catch (err) {
+    console.error("Google OAuth callback failed:", err.message);
+    return res.redirect(
+      buildClientUrl(`/login?oauthError=${encodeURIComponent("google_login_failed")}`),
+    );
+  }
+};
+
+export const updateMe = async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id);
+    if (!user) return res.status(404).json({ message: "User not found." });
+
+    const name = String(req.body?.name ?? "").trim();
+    const phone = String(req.body?.phone ?? "").trim();
+    const location = String(req.body?.location ?? "").trim();
+    if (!name) return res.status(400).json({ message: "Name is required." });
+    if (name.length > 80 || phone.length > 30 || location.length > 120) {
+      return res.status(400).json({ message: "One or more profile fields are too long." });
+    }
+
+    user.name = name;
+    user.phone = phone;
+    user.location = location;
+
+    if (req.file) {
+      const uploaded = await storeUploadedImage(req.file, { folder: "profiles" });
+      user.avatarUrl = uploaded.url;
+    }
+
+    await user.save({ validateBeforeSave: false });
+    return res.json({ message: "Profile updated successfully.", user: buildAuthPayload(user) });
+  } catch (err) {
+    return res.status(err.status || 500).json({ message: err.message });
+  }
+};
+
 export const me = async (req, res) => {
   try {
     const user = await User.findById(req.user.id).lean();
@@ -606,6 +754,8 @@ export const me = async (req, res) => {
         walletBalance: user.walletBalance || 0,
         isEmailVerified: user.isEmailVerified,
         avatarUrl: user.avatarUrl,
+        phone: user.phone || "",
+        location: user.location || "",
         createdAt: user.createdAt,
       },
     });

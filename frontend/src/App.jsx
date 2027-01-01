@@ -27,6 +27,7 @@ import VerifyOtp from "./pages/VerifyOtp.jsx";
 import AdminDashboard from "./pages/dashboard/AdminDashboard.jsx";
 import CustomerDashboard from "./pages/dashboard/CustomerDashboard.jsx";
 import OrganizerDashboard from "./pages/dashboard/OrganizerDashboard.jsx";
+import OAuthCallback from "./pages/OAuthCallback.jsx";
 
 function PrivateRoute({ children, roles }) {
   const { user } = useAuth();
@@ -238,6 +239,7 @@ export default function App() {
                 }
               />
               <Route path="/login" element={<Login />} />
+              <Route path="/oauth/callback" element={<OAuthCallback />} />
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/verify-otp" element={<VerifyOtp />} />

@@ -1,15 +1,19 @@
 import { Router } from 'express';
 import {
   forgotPassword,
+  googleAuthCallback,
   login,
   me,
   resetPassword,
   resendOtp,
   signup,
+  startGoogleAuth,
+  updateMe,
   verifyOtp,
   verifyResetPasswordToken,
 } from '../controllers/authController.js';
 import { authenticate } from '../middleware/auth.js';
+import { upload } from '../utils/upload.js';
 import {
   validateForgotPassword,
   validateLogin,
@@ -23,11 +27,14 @@ import {
 const router = Router();
 router.post('/signup', validateSignup, signup);
 router.post('/login', validateLogin, login);
+router.get('/google', startGoogleAuth);
+router.get('/google/callback', googleAuthCallback);
 router.post('/otp/verify', validateVerifyOtp, verifyOtp);
 router.post('/otp/resend', validateResendOtp, resendOtp);
 router.post('/forgot-password', validateForgotPassword, forgotPassword);
 router.get('/reset-password/verify/:token', validateResetPasswordToken, verifyResetPasswordToken);
 router.post('/reset-password', validateResetPassword, resetPassword);
 router.get('/me', authenticate, me);
+router.put('/me', authenticate, upload.single('avatar'), updateMe);
 
 export default router;

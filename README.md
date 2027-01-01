@@ -11,6 +11,9 @@ This project is designed to feel production-ready: it includes role-based dashbo
 - Production-minded backend: security middleware, rate limiting, cookies, compression, and structured route separation.
 - Multi-role system: customer, organizer, and admin experiences are separated through protected routes and authorization.
 - Operational features: email, SMS, refund, ticket-hold, and reminder workers run alongside the API.
+- Profile management: users can edit personal details and upload profile photos through Cloudinary.
+- Google OAuth sign-in with verified email accounts and JWT sessions.
+- Movie-show rollout across selected cities or all configured cities, with start and end dates.
 - Deployment ready: frontend and backend can be deployed independently with a clear environment-variable contract.
 
 ## Core Capabilities
@@ -23,6 +26,8 @@ This project is designed to feel production-ready: it includes role-based dashbo
 - Receive QR-based and PDF ticket output
 - Reset passwords and verify accounts through OTP
 - See personalized recommendations and live announcements
+- Edit name, phone, location, and profile photo
+- Sign in with Google OAuth
 
 ### Organizers
 
@@ -37,6 +42,9 @@ This project is designed to feel production-ready: it includes role-based dashbo
 - Access admin-only dashboards
 - Review platform activity and analytics
 - Moderate and oversee the ecosystem end to end
+- Create and update movie shows across multiple cities
+- Set show start and availability end dates
+- Manage movie posters, screens, seats, and catalog details
 
 ## Architecture
 
@@ -136,6 +144,9 @@ AUTH_OTP_MAX_ATTEMPTS=5
 AUTH_OTP_RESEND_COOLDOWN_SECONDS=60
 PASSWORD_RESET_TOKEN_TTL_MINUTES=30
 TICKET_HOLD_MINUTES=8
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GOOGLE_REDIRECT_URI=http://localhost:5050/api/auth/google/callback
 SMTP_HOST=
 SMTP_PORT=587
 SMTP_USER=

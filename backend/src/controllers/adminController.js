@@ -555,6 +555,11 @@ export const createAdminMovieShow = async (req, res) => {
     const description = normalizeText(req.body.description);
     const venue = normalizeText(req.body.venue);
     const city = normalizeText(req.body.city);
+    const requestedCities = parseCities(req.body.cities);
+    const targetCities =
+      city === "ALL_CITIES" || requestedCities.includes("ALL_CITIES")
+        ? INDIA_CITIES
+        : [...new Set(requestedCities.length ? requestedCities : [city])];
     const screenName = normalizeText(req.body.screenName) || `${title} Screen`;
     const language = normalizeText(req.body.language);
     const rating = parseDecimal(req.body.rating, "Rating", 0, {
@@ -568,12 +573,18 @@ export const createAdminMovieShow = async (req, res) => {
     if (!title) throw createBadRequest("Movie title is required.");
     if (!description) throw createBadRequest("Movie description is required.");
     if (!venue) throw createBadRequest("Venue is required.");
-    if (!city) throw createBadRequest("City is required.");
+    if (!targetCities.length || targetCities.some((entry) => !entry)) {
+      throw createBadRequest("At least one city is required.");
+    }
     if (!showDate || Number.isNaN(showDate.getTime())) {
       throw createBadRequest("A valid show date and time is required.");
     }
     if (showDate.getTime() <= Date.now()) {
       throw createBadRequest("Show date and time must be in the future.");
+    }
+    const endDate = req.body.endDate ? new Date(req.body.endDate) : null;
+    if (endDate && (Number.isNaN(endDate.getTime()) || endDate <= showDate)) {
+      throw createBadRequest("End date must be later than the show start date.");
     }
 
     const durationMinutes = parsePositiveInteger(
@@ -588,11 +599,9 @@ export const createAdminMovieShow = async (req, res) => {
       : null;
     const featured = parseBoolean(req.body.featured);
 
-    if (city === "ALL_CITIES") {
-      // Roll out the same show across all configured Indian cities
-      const createdShows = [];
-      for (const targetCity of INDIA_CITIES) {
-        const s = await createMovieShowCatalogEntry({
+    const createdShows = [];
+    for (const targetCity of targetCities) {
+      const s = await createMovieShowCatalogEntry({
           title,
           genre,
           rating,
@@ -601,6 +610,7 @@ export const createAdminMovieShow = async (req, res) => {
           venue,
           city: targetCity,
           date: showDate,
+          endDate,
           duration: durationMinutes,
           currency,
           posterUrl: uploadedPoster?.url,
@@ -610,44 +620,17 @@ export const createAdminMovieShow = async (req, res) => {
           screenName,
           seatLayout,
         });
-        createdShows.push(s);
-      }
-
-      const hydratedShows = await Promise.all(
-        createdShows.map((s) => findHydratedTicketShowById(s._id)),
-      );
-
-      res.status(201).json({
-        message: `${title} was added to ${hydratedShows.length} cities.`,
-        shows: hydratedShows,
-      });
-    } else {
-      const show = await createMovieShowCatalogEntry({
-        title,
-        genre,
-        rating,
-        subtitle,
-        description,
-        venue,
-        city,
-        date: showDate,
-        duration: durationMinutes,
-        currency,
-        posterUrl: uploadedPoster?.url,
-        language,
-        featured,
-        tags: parseTags(req.body.tags),
-        screenName,
-        seatLayout,
-      });
-
-      const hydratedShow = await findHydratedTicketShowById(show._id);
-
-      res.status(201).json({
-        message: `${title} was added to the movies page.`,
-        show: hydratedShow,
-      });
+      createdShows.push(s);
     }
+
+    const hydratedShows = await Promise.all(
+      createdShows.map((s) => findHydratedTicketShowById(s._id)),
+    );
+    res.status(201).json({
+      message: `${title} was added to ${hydratedShows.length} city${hydratedShows.length === 1 ? "" : "ies"}.`,
+      shows: hydratedShows,
+      show: hydratedShows[0],
+    });
   } catch (err) {
     res.status(err.status || 500).json({ message: err.message });
   }
@@ -668,6 +651,11 @@ export const updateAdminMovieShow = async (req, res) => {
     const description = normalizeText(req.body.description);
     const venue = normalizeText(req.body.venue);
     const city = normalizeText(req.body.city);
+    const requestedCities = parseCities(req.body.cities);
+    const targetCities =
+      city === "ALL_CITIES" || requestedCities.includes("ALL_CITIES")
+        ? INDIA_CITIES
+        : [...new Set(requestedCities.length ? requestedCities : [city])];
     const screenName =
       normalizeText(req.body.screenName) ||
       sourceShow.screen?.name ||
@@ -693,9 +681,22 @@ export const updateAdminMovieShow = async (req, res) => {
     if (!title) throw createBadRequest("Movie title is required.");
     if (!description) throw createBadRequest("Movie description is required.");
     if (!venue) throw createBadRequest("Venue is required.");
-    if (!city) throw createBadRequest("City is required.");
+    if (!targetCities.length || targetCities.some((entry) => !entry)) {
+      throw createBadRequest("At least one city is required.");
+    }
     if (!showDate || Number.isNaN(showDate.getTime())) {
       throw createBadRequest("A valid show date and time is required.");
+    }
+    if (showDate.getTime() <= Date.now()) {
+      throw createBadRequest("Show date and time must be in the future.");
+    }
+    const endDate = req.body.endDate
+      ? new Date(req.body.endDate)
+      : sourceShow.endDate
+        ? new Date(sourceShow.endDate)
+        : null;
+    if (endDate && (Number.isNaN(endDate.getTime()) || endDate <= showDate)) {
+      throw createBadRequest("End date must be later than the show start date.");
     }
 
     const durationMinutes = parsePositiveInteger(
@@ -735,7 +736,7 @@ export const updateAdminMovieShow = async (req, res) => {
 
     await Theater.updateOne(
       { theater_id: sourceShow.theater?.theater_id },
-      { name: venue, city },
+      { name: venue, city: targetCities[0] },
     );
 
     await Screen.updateOne(
@@ -785,16 +786,47 @@ export const updateAdminMovieShow = async (req, res) => {
       { _id: sourceShow._id },
       {
         date: showDate,
+        endDate,
         currency,
         featured,
       },
     );
 
-    const hydratedShow = await findHydratedTicketShowById(sourceShow._id);
+    const createdShows = [sourceShow._id];
+    const additionalCities = targetCities.filter(
+      (targetCity) => targetCity !== targetCities[0],
+    );
+    for (const targetCity of additionalCities) {
+      const cityShow = await createMovieShowCatalogEntry({
+        title,
+        genre,
+        rating,
+        subtitle,
+        description,
+        venue,
+        city: targetCity,
+        date: showDate,
+        endDate,
+        duration: durationMinutes,
+        currency,
+        posterUrl: uploadedPoster?.url || sourceShow.posterUrl,
+        language,
+        featured: false,
+        tags,
+        screenName,
+        seatLayout,
+      });
+      createdShows.push(cityShow._id);
+    }
+
+    const hydratedShows = await Promise.all(
+      createdShows.map((showId) => findHydratedTicketShowById(showId)),
+    );
 
     res.json({
-      message: `${title} was updated successfully.`,
-      show: hydratedShow,
+      message: `${title} was updated across ${hydratedShows.length} city${hydratedShows.length === 1 ? "" : "ies"}.`,
+      show: hydratedShows[0],
+      shows: hydratedShows,
     });
   } catch (err) {
     res.status(err.status || 500).json({ message: err.message });

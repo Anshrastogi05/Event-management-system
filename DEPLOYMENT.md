@@ -1,39 +1,65 @@
 # Deployment Guide
 
-This project is split into two deployable apps:
+The recommended production layout is:
 
-- `backend` on Render
-- `frontend` on Vercel
+- Frontend: AWS Amplify Hosting
+- Backend: Render, AWS App Runner, ECS, or another public Node.js host
+- Database: MongoDB Atlas
+- Queues/cache/seat locks: managed Redis
+- Images: Cloudinary
 
-## 1. Deploy the backend on Render
+## 1. Deploy the backend
 
-1. Push the repository to GitHub.
-2. In Render, create a new **Web Service** from the repo.
-3. Set the **Root Directory** to `backend`.
-4. Use these commands:
-   - Build: `npm install`
-   - Start: `npm start`
-5. Add the environment variables from `backend/.env.example`.
-6. Make sure `CLIENT_URL` and `CLIENT_URLS` contain your Vercel domain.
-7. Deploy the service and copy the Render URL.
+For Render, create a Web Service from the repository and set the root directory to
+`backend`.
 
-## 2. Deploy the frontend on Vercel
+```text
+Build: npm install
+Start: npm start
+```
 
-1. Import the same repo into Vercel.
-2. Set the **Root Directory** to `frontend`.
-3. Add these environment variables:
-   - `VITE_API_URL` = your Render backend URL
-   - `VITE_SOCKET_URL` = your Render backend URL
-4. Deploy the project.
-5. The `frontend/vercel.json` file handles React Router refreshes.
+Add the variables from `backend/.env.example`, including `MONGO_URI`, `JWT_SECRET`,
+`REDIS_URL`, Cloudinary credentials, and `CLIENT_URL`/`CLIENT_URLS`.
 
-## 3. Final checks
+The backend health endpoint is:
 
-- Confirm `https://your-backend.onrender.com/api/health` returns `{ "status": "ok" }`.
-- Open the Vercel app and verify login, event loading, and Socket.IO updates.
-- If you use preview deployments, add their URL pattern to `CLIENT_URLS`.
+```text
+GET /api/health
+```
 
-## Notes
+## 2. Configure Google OAuth
 
-- Do not use `localhost` in production env vars.
-- If you change environment variables on Render or Vercel, redeploy the affected service.
+In Google Cloud Console, add this authorized redirect URI:
+
+```text
+https://your-backend-domain.com/api/auth/google/callback
+```
+
+Set these backend variables:
+
+```env
+GOOGLE_CLIENT_ID=...
+GOOGLE_CLIENT_SECRET=...
+GOOGLE_REDIRECT_URI=https://your-backend-domain.com/api/auth/google/callback
+```
+
+## 3. Deploy the frontend on AWS Amplify
+
+1. Connect the GitHub repository to Amplify.
+2. Keep the repository root as the Amplify app root. The root `amplify.yml` builds `frontend`.
+3. Add these Amplify environment variables:
+
+```env
+VITE_API_URL=https://your-backend-domain.com
+VITE_SOCKET_URL=https://your-backend-domain.com
+```
+
+4. Add the rewrite rule `/<*>` → `/index.html` with status `200`.
+5. Add the final Amplify domain to backend `CLIENT_URL` and `CLIENT_URLS`.
+
+## 4. Final checks
+
+- Confirm the backend health endpoint returns `{ "status": "ok" }`.
+- Verify password login, Google sign-in, profile updates, avatar uploads, event loading, and Socket.IO updates.
+- Do not use `localhost` in production variables.
+- Redeploy the affected service after changing environment variables.
